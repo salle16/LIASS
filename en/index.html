@@ -272,7 +272,7 @@ td.num,th.num{text-align:right}
 <tr><td>Up to 8 groups of 5</td><td>up to 5</td><td>up to 8</td></tr></tbody></table>
 <p>Example with 32 students: 8 groups of 4, or 7 groups (4 of 5 and 3 of 4).</p>
 <h4>Exporting</h4>
-<p><b>Copy groups</b> for a message or your school system; <b>Download a printable version</b> to print or project.</p>
+<p><b>Copy groups</b> for a message or your school system; <b>Download a printable version</b> to print or project; <b>Send to Plass</b> to open the Plass seating plan with these groups: each group is seated at neighbouring desks.</p>
 <h3 id="g5">Frequently asked questions</h3>
 <p><b>Where are my classes?</b> The note under the buttons tells you: in your Claude account, or in this computer’s browser (clearing browsing data deletes them).</p>
 <p><b>How do I avoid losing anything?</b> <b>Backup</b> button → “Download backup”, at the end of each session. The same button restores the file, also on another computer.</p>
@@ -704,7 +704,7 @@ function rGroupes(c){
           else t=`<span class="st">no answer</span>`;
           return`<button class="chip${selN===sn?' sel':''}" data-sn="${sn}"><span class="lv ${st.lv}">${st.lv||'–'}</span><span><span class="nm">${esc(st.name)}</span>${t}</span></button>`}).join('')}
         ${canMove?`<button class="movehere" data-mv="${q}">Move here</button>`:''}</div>`}).join('')}</div>
-      <div class="row" style="margin-top:20px"><button id="gCopy">Copy groups</button><button id="gDl">Download a printable version</button><button class="ghost" id="gSep">Separate two students…</button></div>`}
+      <div class="row" style="margin-top:20px"><button class="pri" id="gPlass">Send to Plass</button><button id="gCopy">Copy groups</button><button id="gDl">Download a printable version</button><button class="ghost" id="gSep">Separate two students…</button></div>`}
   else if(kr)html+=`<div class="card" style="margin-top:20px;text-align:center;padding:40px"><p>The groups will appear here. Check the list and the answers, then click “Make groups”.</p></div>`;
   $('#groupes').innerHTML=html;
   const g=id=>document.getElementById(id);
@@ -723,10 +723,13 @@ function rGroupes(c){
     const A=c.groups.find(G=>G.includes(selN)),B=c.groups.find(G=>G.includes(sn));
     if(A!==B){A[A.indexOf(selN)]=sn;B[B.indexOf(sn)]=selN;c.manual=true;selN=null;commit()}else{selN=sn;render()}});
   document.querySelectorAll('[data-mv]').forEach(b=>b.onclick=()=>{const A=c.groups.find(G=>G.includes(selN));A.splice(A.indexOf(selN),1);c.groups[+b.dataset.mv].push(selN);c.manual=true;selN=null;commit()});
+  if(g('gPlass'))g('gPlass').onclick=()=>toPlass(c);
   if(g('gCopy'))g('gCopy').onclick=()=>copyText(groupsText(c),'Groups');
   if(g('gDl'))g('gDl').onclick=()=>offerFile(`groups-${norm(c.name).replace(/ /g,'-')}.html`,printable(c));
   if(g('gSep'))g('gSep').onclick=()=>sepDialog(c);
 }
+/* Envoi vers Plass : les groupes partent dans l’adresse de Plass (après #), rien n’est envoyé sur Internet. */
+function toPlass(c){const d={v:1,c:c.name,g:c.groups.map(G=>G.map(n=>nm(c,n)))},b=new TextEncoder().encode(JSON.stringify(d));let x='';b.forEach(v=>x+=String.fromCharCode(v));const u='https://plass-cgr.pages.dev/en/#liass='+btoa(x).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');window.open(u,'plass')?toast('Groups sent to Plass'):copyText(u,'Plass link')}
 function groupsText(c){return c.name+' — groups\n\n'+c.groups.map((G,q)=>`Group ${q+1}: `+G.map(n=>{const s=byN(c,n);return s.name+(s.lv?` (${s.lv})`:'')}).join(', ')).join('\n')}
 function printable(c){return`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Groups – ${esc(c.name)}</title><style>body{font:16px/1.5 system-ui,sans-serif;color:#1A2433;margin:30px}h1{font-size:26px}.g{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}.t{border:2px solid #2D55C8;border-radius:12px;padding:12px;break-inside:avoid}.t h2{font-size:18px;margin:0 0 6px}.t p{margin:3px 0}@media(max-width:700px){.g{grid-template-columns:1fr}}</style></head><body><h1>${esc(c.name)} — work groups</h1><div class="g">${c.groups.map((G,q)=>`<div class="t"><h2>Group ${q+1}</h2>${G.map(n=>`<p>${esc(nm(c,n))}</p>`).join('')}</div>`).join('')}</div></body></html>`}
 async function sepDialog(c){const o=c.students.map(s=>`<option value="${s.n}">${esc(s.name)}</option>`).join('');

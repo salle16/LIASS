@@ -235,7 +235,7 @@ td.num,th.num{text-align:right}
 <div class="toc"><a href="#g1">Alumnos</a><a href="#g2">Respuestas</a><a href="#g3">Sociograma</a><a href="#g4">Grupos</a><a href="#g5">Preguntas</a></div>
 <h3 id="g1">Paso 1: crear tu clase (pestaña Alumnos)</h3>
 <ol><li>Haz clic en <b>Nueva clase</b> y ponle un nombre («2º A»).</li>
-<li>Pega la lista: un alumno por línea, seguido del nivel tras un punto y coma (<code>Lucía Martín ; A</code>), o dos columnas copiadas de una hoja de cálculo.</li>
+<li>Pega la lista: un alumno por línea, seguido del nivel tras un punto y coma (<code>Lucía Martín ; A</code>), o dos columnas copiadas de una hoja de cálculo. También puedes <b>importar un archivo</b> (exportación de la plataforma del centro, hoja .xlsx, .ods o .csv): los nombres aparecen en el cuadro como «Nombre + inicial», para revisarlos antes de añadirlos.</li>
 <li>Haz clic en <b>Añadir a la lista</b>. Los nombres y los niveles se corrigen directamente en la tabla.</li>
 <li>Elige el número de <b>rechazos posibles</b>: 1, o 2 ordenados por importancia. El número de compañeros deseados no tiene límite.</li></ol>
 <p>El nivel es opcional. Consejo: escribe «Nombre + inicial» (Lucía M.).</p>
@@ -454,10 +454,11 @@ function rEleves(c){
       <h3>Añadir alumnos</h3>
       <p class="small mute">Máximo ${MAXN} alumnos. Un alumno por línea. Añade el nivel tras un punto y coma, o pega dos columnas de una hoja de cálculo (nombre, nivel).</p>
       <textarea id="paste" placeholder="Lucía Martín ; A&#10;Hugo Díaz ; B&#10;Martina Blanco"></textarea>
-      <div class="row end" style="margin-top:10px"><button class="pri" id="bAdd">Añadir a la lista</button></div>
+      <div class="row end" style="margin-top:10px"><button id="bImp">Importar un archivo (plataforma del centro, hoja de cálculo)…</button><button class="pri" id="bAdd">Añadir a la lista</button></div>
       <p class="note small" style="margin-top:16px">Consejo: escribe «Nombre + inicial» para que los alumnos se reconozcan fácilmente sin mostrar los nombres completos.</p>
     </div>
   </div>`;
+  $('#bImp').onclick=imPick;
   $('#maxRj').onchange=e=>{c.set.maxRej=+e.target.value;commit()};
   $('#bAdd').onclick=()=>{const lines=$('#paste').value.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);let k=0,full=0;
     lines.forEach(l=>{const p=l.split(/\t|;/).map(x=>x.trim());if(!p[0])return;const lv=(p[1]||'').toUpperCase().replace(/[^ABC]/g,'').slice(0,1);
@@ -469,6 +470,86 @@ function rEleves(c){
     const r=await modal(`<h3>¿Quitar a ${esc(nm(c,n))}?</h3><p>Se borrarán sus respuestas y las elecciones que le afectan.</p>`,[{t:'Cancelar',v:0},{t:'Quitar',v:1,cls:'pri'}]);
     if(!r.v)return;removeStudent(c,n);commit()});
 }
+/* ---------- Import d'une liste (Pronote, tableur : .csv, .txt, .xlsx, .ods) ----------
+   Repris de Plass : colonnes nom et prénom devinées, noms écrits « Prénom + initiale » (le nom entier si deux se ressemblent).
+   La liste lue va dans la case « Ajouter des élèves » : on vérifie, puis « Ajouter à la liste ». */
+const IMT={fr:{xls:'Les anciens fichiers .xls ne sont pas lus : enregistrez-le au format .xlsx ou .csv.',bad:'Ce fichier n’a pas pu être lu. Enregistrez-le au format .csv depuis Pronote ou votre tableur.',none:'Aucun nom trouvé dans ce fichier.',ok:n=>n+' élève(s) lu(s) : vérifiez la liste, puis cliquez sur « Ajouter à la liste ».'},
+ en:{xls:'Old .xls files cannot be read: save it as .xlsx or .csv.',bad:'This file could not be read. Save it as .csv from your school system or spreadsheet.',none:'No names found in this file.',ok:n=>n+' student(s) read: check the list, then click “Add to list”.'},
+ de:{xls:'Alte .xls-Dateien werden nicht gelesen: Speichern Sie sie als .xlsx oder .csv.',bad:'Diese Datei konnte nicht gelesen werden. Speichern Sie sie aus Ihrer Schulsoftware oder Tabelle als .csv.',none:'Keine Namen in dieser Datei gefunden.',ok:n=>n+' Schüler/innen gelesen: Prüfen Sie die Liste und klicken Sie dann auf „Zur Liste hinzufügen“.'},
+ es:{xls:'Los archivos .xls antiguos no se leen: guárdalo en .xlsx o .csv.',bad:'No se pudo leer este archivo. Guárdalo en .csv desde la plataforma del centro o tu hoja de cálculo.',none:'No se encontró ningún nombre en este archivo.',ok:n=>n+' alumno(s) leído(s): revisa la lista y pulsa «Añadir a la lista».'},
+ it:{xls:'I vecchi file .xls non vengono letti: salvalo in .xlsx o .csv.',bad:'Impossibile leggere questo file. Salvalo in .csv dal registro elettronico o dal foglio di calcolo.',none:'Nessun nome trovato in questo file.',ok:n=>n+' alunno/i letto/i: controlla la lista, poi clicca su «Aggiungi alla lista».'}}[(document.documentElement.lang||'fr').slice(0,2)]||{};
+const IM_HEAD=/^(nom|prenom|eleves?|classe|identite|sexe|ne\(?e?\)? le|date de naissance|groupes?|niveau|name|first name|last name|surname|student|vorname|nachname|schuler|nombre|apellidos?|alumno|cognome|alunno)\b/;
+const IM_UP=/^[A-ZÀ-ÖØ-Þ][A-ZÀ-ÖØ-Þ'’-]*$/;
+const imKey=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().trim();
+const imTitle=s=>s.toLowerCase().replace(/(^|[\s'’-])([a-zà-ÿ])/g,(m,a,b)=>a+b.toUpperCase());
+function imDecode(buf){const b=new Uint8Array(buf);
+  if(b[0]===0xFF&&b[1]===0xFE)return new TextDecoder('utf-16le').decode(b.subarray(2));
+  if(b[0]===0xFE&&b[1]===0xFF)return new TextDecoder('utf-16be').decode(b.subarray(2));
+  try{return new TextDecoder('utf-8',{fatal:true}).decode(b).replace(/^﻿/,'')}catch(e){return new TextDecoder('windows-1252').decode(b)}}
+function imDelimited(text){text=text.replace(/\r\n?/g,'\n');const sample=text.split('\n').slice(0,30).filter(l=>l.trim());let best=null,bs=0;
+  ['\t',';',','].forEach(d=>{const n=sample.filter(l=>l.includes(d)).length;if(n>bs){bs=n;best=d}});if(best&&bs<sample.length/2)best=null;
+  const rows=[];let row=[],f='',q=false;
+  for(let i=0;i<text.length;i++){const c=text[i];
+    if(q){if(c==='"'){if(text[i+1]==='"'){f+='"';i++}else q=false}else f+=c}
+    else if(c==='"'&&!f.trim()){q=true;f=''}else if(best&&c===best){row.push(f);f=''}else if(c==='\n'){row.push(f);rows.push(row);row=[];f=''}else f+=c}
+  row.push(f);rows.push(row);return rows.map(r=>r.map(s=>s.replace(/\s+/g,' ').trim())).filter(r=>r.some(Boolean))}
+function imUnzip(buf){const dv=new DataView(buf),u8=new Uint8Array(buf),files={},td=new TextDecoder();let eo=-1;
+  for(let i=u8.length-22;i>=Math.max(0,u8.length-65558);i--){if(dv.getUint32(i,true)===0x06054b50){eo=i;break}}if(eo<0)throw new Error('zip');
+  let n=dv.getUint16(eo+10,true),off=dv.getUint32(eo+16,true);
+  for(let k=0;k<n;k++){if(dv.getUint32(off,true)!==0x02014b50)break;const nl=dv.getUint16(off+28,true),el=dv.getUint16(off+30,true),cl=dv.getUint16(off+32,true);
+    files[td.decode(u8.subarray(off+46,off+46+nl))]={m:dv.getUint16(off+10,true),cs:dv.getUint32(off+20,true),lo:dv.getUint32(off+42,true)};off+=46+nl+el+cl}
+  return async name=>{const f=files[name];if(!f)return null;const st=f.lo+30+dv.getUint16(f.lo+26,true)+dv.getUint16(f.lo+28,true),data=u8.slice(st,st+f.cs);
+    if(f.m===0)return td.decode(data);if(typeof DecompressionStream==='undefined')throw new Error('inflate');
+    return td.decode(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer())}}
+const imXml=s=>new DOMParser().parseFromString(s,'application/xml'),imTags=(el,n)=>[...el.getElementsByTagName(n)];
+async function imXlsx(buf){const get=imUnzip(buf),ss=[],s0=await get('xl/sharedStrings.xml');
+  if(s0)imTags(imXml(s0),'si').forEach(si=>ss.push(imTags(si,'t').map(t=>t.textContent).join('')));
+  const wb=await get('xl/workbook.xml'),rel=await get('xl/_rels/workbook.xml.rels');let path='xl/worksheets/sheet1.xml';
+  if(wb&&rel){const sh=imTags(imXml(wb),'sheet')[0],rid=sh&&sh.getAttribute('r:id');
+    imTags(imXml(rel),'Relationship').forEach(x=>{if(x.getAttribute('Id')===rid){const t=x.getAttribute('Target');path=t[0]==='/'?t.slice(1):'xl/'+t.replace(/^\.\//,'')}})}
+  const s=await get(path);if(!s)throw new Error('sheet');
+  return imTags(imXml(s),'row').map(row=>{const out=[];let next=0;
+    imTags(row,'c').forEach(c=>{const ref=c.getAttribute('r');let col=next;
+      if(ref){const L=ref.replace(/[0-9]/g,'');col=0;for(let i=0;i<L.length;i++)col=col*26+L.charCodeAt(i)-64;col--}
+      const t=c.getAttribute('t'),v=imTags(c,'v')[0];let val='';
+      if(t==='s')val=v?ss[+v.textContent]||'':'';else if(t==='inlineStr')val=imTags(c,'t').map(x=>x.textContent).join('');else val=v?v.textContent:'';
+      out[col]=String(val).replace(/\s+/g,' ').trim();next=col+1});
+    for(let i=0;i<out.length;i++)if(out[i]===undefined)out[i]='';return out}).filter(r=>r.some(Boolean))}
+async function imOds(buf){const s=await imUnzip(buf)('content.xml');if(!s)throw new Error('ods');const tb=imTags(imXml(s),'table:table')[0];if(!tb)return[];const rows=[];
+  imTags(tb,'table:table-row').forEach(r=>{const out=[];[...r.children].forEach(c=>{if(!/table-cell$/.test(c.tagName))return;
+    const txt=imTags(c,'text:p').map(p=>p.textContent).join(' ').replace(/\s+/g,' ').trim(),rep=Math.min(+c.getAttribute('table:number-columns-repeated')||1,txt?50:1);
+    for(let i=0;i<rep;i++)out.push(txt)});if(out.some(Boolean))rows.push(out)});return rows}
+/* Colonnes : titres reconnus (Nom, Prénom, Élève, Niveau…), sinon la colonne la plus « texte » et sa voisine en MAJUSCULES. */
+function imAnalyse(rows){let h=-1;for(let i=0;i<Math.min(rows.length,15);i++){if(rows[i].some(c=>IM_HEAD.test(imKey(c)))){h=i;break}}
+  const all=rows.slice(h<0?0:h),ncols=Math.max(0,...all.map(r=>r.length)),o={all,header:h>=0,name:0,first:-1,lv:-1},data=o.header?all.slice(1):all;
+  const col=j=>data.map(r=>r[j]||'').filter(Boolean),isText=v=>/[a-zà-ÿ]{2,}/i.test(v)&&!/\d/.test(v),ts=[],us=[];
+  for(let j=0;j<ncols;j++){const v=col(j);ts[j]=v.filter(isText).length;us[j]=v.filter(x=>x.split(' ').every(w=>IM_UP.test(w))).length}
+  const best=ts.indexOf(Math.max(...ts));
+  if(o.header){const H=all[0].map(imKey),find=re=>H.findIndex(x=>re.test(x));
+    const pre=find(/^(prenom|first ?name|vorname|nombre|nome)/),nom=find(/^(nom( de famille| d'usage| usuel)?|last ?name|surname|nachname|apellidos?|cognome)$/),comb=find(/eleve|nom.*prenom|identite|student|schuler|alumno|alunno|^name$/);
+    o.lv=find(/^(niveau|level|niveau|stufe|nivel|livello)/);
+    if(pre>=0&&nom>=0){o.name=nom;o.first=pre}else if(comb>=0)o.name=comb;else if(nom>=0)o.name=nom;else if(pre>=0)o.name=pre;else o.name=best}
+  else{o.name=best;const nb=[best-1,best+1].filter(j=>j>=0&&j<ncols&&ts[j]>=ts[best]*.8);
+    if(nb.length){const other=nb[0],dn=data.length||1;if(us[best]>dn*.6&&us[other]<dn*.3)o.first=other;else if(us[other]>dn*.6&&us[best]<dn*.3){o.name=other;o.first=best}}}
+  return o}
+/* « DUPONT Marie » ou « Marie DUPONT » → {nom, pre}. */
+function imSplit(s){const t=s.split(' ').filter(Boolean);let i=0,j=0;
+  while(i<t.length&&IM_UP.test(t[i])&&t[i].replace(/[^A-ZÀ-Þ]/g,'').length>0)i++;if(i>0&&i<t.length)return{nom:t.slice(0,i).join(' '),pre:t.slice(i).join(' ')};
+  while(j<t.length&&IM_UP.test(t[t.length-1-j]))j++;if(j>0&&j<t.length)return{nom:t.slice(t.length-j).join(' '),pre:t.slice(0,t.length-j).join(' ')};
+  if(i===t.length&&t.length>1)return{nom:t.slice(0,-1).join(' '),pre:imTitle(t[t.length-1])};return{nom:'',pre:s}}
+function imLines(rows){const o=imAnalyse(rows),data=(o.header?o.all.slice(1):o.all).filter(r=>{const v=(r[o.name]||'').trim();return!!v&&!(IM_HEAD.test(imKey(v))&&!/[A-ZÀ-Þ]{2}/.test(v))});
+  const ppl=data.map(r=>{const a=(r[o.name]||'').trim(),lv=o.lv>=0?(r[o.lv]||'').toUpperCase().replace(/[^ABC]/g,'').slice(0,1):'';
+    if(o.first>=0){const pr=(r[o.first]||'').trim();return{nom:a,pre:pr&&pr===pr.toUpperCase()&&/[A-Z]/.test(pr)?imTitle(pr):pr,lv}}return{...imSplit(a),lv}}).filter(x=>x.pre||x.nom);
+  const nt=x=>imTitle(x.nom);let names=ppl.map(x=>!x.pre?nt(x):!x.nom?x.pre:x.pre+' '+nt(x).charAt(0)+'.');
+  const cnt=()=>{const c={};names.forEach(n=>{const k=imKey(n);c[k]=(c[k]||0)+1});return c},c=cnt();
+  names=names.map((n,i)=>c[imKey(n)]>1&&ppl[i].nom?ppl[i].pre+' '+nt(ppl[i]):n);
+  return names.map((n,i)=>n.slice(0,60)+(ppl[i].lv?' ; '+ppl[i].lv:''))}
+function imPick(){const inp=document.createElement('input');inp.type='file';inp.accept='.csv,.txt,.tsv,.xlsx,.ods,.xls,text/csv,text/plain';
+  inp.onchange=async()=>{const f=inp.files&&inp.files[0];if(!f)return;const ext=(f.name.split('.').pop()||'').toLowerCase();if(ext==='xls'){toast(IMT.xls);return}
+    let rows;try{const buf=await f.arrayBuffer();rows=ext==='xlsx'?await imXlsx(buf):ext==='ods'?await imOds(buf):imDelimited(imDecode(buf))}catch(e){toast(IMT.bad);return}
+    const L=imLines(rows),ta=$('#paste');if(!L.length){toast(IMT.none);return}
+    ta.value=(ta.value.trim()?ta.value.trim()+'\n':'')+L.join('\n');ta.focus();toast(IMT.ok(L.length))};
+  inp.click()}
 function removeStudent(c,n){c.students=c.students.filter(s=>s.n!==n);delete c.ans[n];
   Object.values(c.ans).forEach(a=>{a.c=a.c.filter(x=>x!==n);if(a.r===n){a.r=a.r2??null;a.r2=null}if(a.r2===n)a.r2=null});
   c.sep=c.sep.filter(p=>!p.includes(n));c.groups=null}

@@ -281,6 +281,7 @@ td.num,th.num{text-align:right}
 <p>Example with 32 students: 8 groups of 4, or 7 groups (4 of 5 and 3 of 4).</p>
 <h4>Exporting</h4>
 <p><b>Copy groups</b> for a message or your school system; <b>Download a printable version</b> to print or project.</p>
+<p><b>Choosing the folder</b>: in <b>Backup</b>, “Choose a folder…” then saves all your files straight into that folder (Chrome or Edge, on a computer). Pick a folder of your own, for example a subfolder of Documents: the browser refuses Documents or Downloads as a whole.</p>
 <h3 id="g5">Frequently asked questions</h3>
 <p><b>Where are my classes?</b> The note under the buttons tells you: in your Claude account, or in this computer’s browser (clearing browsing data deletes them).</p>
 <p><b>How do I avoid losing anything?</b> <b>Backup</b> button → “Download backup”, at the end of each session. The same button restores the file, also on another computer.</p>
@@ -292,6 +293,97 @@ td.num,th.num{text-align:right}
 <div id="sm" aria-live="polite"></div>
 <div id="modalRoot"></div>
 
+<script>
+/* ---------- Dossier d'enregistrement ----------
+   Le dossier choisi est retenu dans ce navigateur (IndexedDB). Sans dossier, ou s'il est
+   inaccessible, le fichier est téléchargé comme d'habitude. Un fichier existant n'est jamais
+   remplacé : le nouveau reçoit un numéro, « nom (2) ». */
+var DOSSIER=(function(){
+  var T={"title": "Save folder:", "no": "your browser saves files to Downloads. To choose a folder here, use Chrome or Edge on a computer. Elsewhere, turn on the browser setting that asks where to save each file.", "def": "Downloads (browser setting).", "cur": "“{d}”. All your files go straight there.", "pick": "Choose a folder…", "change": "Change folder…", "clear": "Go back to Downloads", "set": "Folder “{d}” selected. The browser may ask for permission again next time: allow it “on every visit” to stop the question.", "once": "Folder selected for this time only: the browser could not remember it.", "err": "This folder cannot be used. Choose another one.", "saved": "File “{f}” saved in the folder “{d}”.", "lost": "Folder “{d}” not accessible: file sent to Downloads."};
+  var DB='liass-dossier',dir=null,note='';
+  var framed=false;try{framed=window.self!==window.top}catch(e){framed=true}
+  var ok=!framed&&typeof window.showDirectoryPicker==='function'&&!!window.indexedDB;
+  function tr(k,o){return T[k].replace(/\{(\w)\}/g,function(m,x){return o[x]})}
+  function store(mode,fn){
+    return new Promise(function(res,rej){
+      var q=indexedDB.open(DB,1);
+      q.onupgradeneeded=function(){q.result.createObjectStore('d')};
+      q.onerror=function(){rej(q.error)};
+      q.onsuccess=function(){
+        var db=q.result,t=db.transaction('d',mode),r=fn(t.objectStore('d'));
+        t.oncomplete=function(){db.close();res(r.result)};
+        t.onerror=t.onabort=function(){db.close();rej(t.error)};
+      };
+    });
+  }
+  var ready=ok?store('readonly',function(s){return s.get('dir')}).then(function(h){if(!dir)dir=h||null;paint()},function(){}):Promise.resolve();
+  function paint(){
+    [].forEach.call(document.querySelectorAll('[data-dossier]'),function(box){
+      box.textContent='';
+      var p=document.createElement('p'),b=document.createElement('b');
+      b.textContent=T.title+' ';p.appendChild(b);
+      p.appendChild(document.createTextNode(!ok?T.no:dir?tr('cur',{d:dir.name}):T.def));
+      box.appendChild(p);
+      if(!ok)return;
+      var row=document.createElement('div');row.className=box.getAttribute('data-row');
+      var add=function(act,txt){var x=document.createElement('button');x.type='button';x.className=box.getAttribute('data-btn')||'';x.setAttribute('data-dossier-act',act);x.textContent=txt;row.appendChild(x)};
+      add('pick',dir?T.change:T.pick);
+      if(dir)add('clear',T.clear);
+      box.appendChild(row);
+      var m=document.createElement('p');m.setAttribute('role','status');m.textContent=note;box.appendChild(m);
+    });
+  }
+  function pick(){
+    var o={id:'liass',mode:'readwrite'};
+    if(dir)o.startIn=dir;
+    return window.showDirectoryPicker(o).then(function(h){
+      dir=h;note=tr('set',{d:h.name});paint();
+      return store('readwrite',function(s){return s.put(h,'dir')}).catch(function(){note=T.once;paint()});
+    },function(e){
+      if(e&&e.name==='AbortError')return;
+      note=T.err;paint();
+    });
+  }
+  function clear(){dir=null;note='';paint();return store('readwrite',function(s){return s.delete('dir')}).catch(function(){})}
+  document.addEventListener('click',function(e){
+    var b=e.target.closest&&e.target.closest('[data-dossier-act]');if(!b)return;
+    var a=b.getAttribute('data-dossier-act');
+    (a==='pick'?pick():clear()).then(function(){var n=document.querySelector('[data-dossier-act="pick"]');if(n)n.focus({preventScroll:true})});
+  });
+  function allowed(h){
+    var o={mode:'readwrite'};
+    return h.queryPermission(o).then(function(s){return s==='granted'?s:h.requestPermission(o)}).then(function(s){if(s!=='granted')throw new Error('refus')});
+  }
+  /* Premier nom libre : « nom.pdf », puis « nom (2).pdf »… */
+  function freeName(h,name,i){
+    var k=name.lastIndexOf('.'),n=i<2?name:name.slice(0,k)+' ('+i+')'+name.slice(k);
+    return h.getFileHandle(n).then(function(){return freeName(h,name,i+1)},function(e){
+      if(e.name==='NotFoundError')return n;
+      if(e.name==='TypeMismatchError')return freeName(h,name,i+1);
+      throw e;
+    });
+  }
+  function write(h,name,blob){
+    return allowed(h).then(function(){return freeName(h,name,1)}).then(function(n){
+      return h.getFileHandle(n,{create:true}).then(function(f){
+        return f.createWritable().then(function(w){
+          return w.write(blob).then(function(){return w.close()},function(e){return w.abort().then(function(){throw e})});
+        }).catch(function(e){return h.removeEntry(n).catch(function(){}).then(function(){throw e})});
+      }).then(function(){return n});
+    });
+  }
+  /* Promesse : message à afficher si le fichier est dans le dossier ; sinon {lost:message ou ''} et c'est à l'appelant de télécharger. */
+  function save(name,blob){
+    return ready.then(function(){
+      if(!dir)return {lost:''};
+      var h=dir;
+      return write(h,name,blob).then(function(n){return {msg:tr('saved',{f:n,d:h.name})}},function(){return {lost:tr('lost',{d:h.name})}});
+    });
+  }
+  return {save:save,paint:paint};
+})();
+DOSSIER.paint();
+</script>
 <script>
 {
 /* ---------- utilitaires ---------- */
@@ -430,6 +522,8 @@ async function copyText(t,label){try{await navigator.clipboard.writeText(t);toas
   catch(e){modal(`<h3>Copy</h3><p class="small mute">Select the text, then press Ctrl+C (or ⌘+C).</p><textarea readonly style="min-height:220px">${esc(t)}</textarea>`,[{t:'Close',v:0}])}}
 let dl=null;
 async function offerFile(name,data){
+  const r=await DOSSIER.save(name,new Blob([data],{type:name.endsWith('.json')?'application/json':'text/html'}));
+  if(r.msg){toast(r.msg);return}if(r.lost)toast(r.lost);
   if(dl){try{await dl.save({filename:name,data});return}catch(e){if(e&&e.code==='declined')return}}
   try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type:'text/html'}));a.download=name;document.body.appendChild(a);a.click();a.remove()}catch(e){toast('Download not possible here')}}
 
@@ -839,8 +933,8 @@ $('#bRen').onclick=async()=>{const c=cls();const r=await modal(`<h3>Rename class
   if(r.v&&r.val.trim()){c.name=r.val.trim();commit()}};
 $('#bDel').onclick=async()=>{const c=cls();const r=await modal(`<h3>Delete ${esc(c.name)}?</h3><p>The list, answers and groups of this class will be deleted.</p>`,[{t:'Cancel',v:0},{t:'Delete',v:1,cls:'pri'}]);
   if(!r.v)return;S.classes=S.classes.filter(x=>x!==c);if(!S.classes.length)S.classes.push(mkClass('My class'));S.cur=S.classes[0].id;commit()};
-$('#bBak').onclick=async()=>{const r=await modal(`<h3>Backup</h3><p class="small">All your classes fit in one small file. Keep a copy, or use it to move to another computer.</p>
-  <div class="row"><button id="bx1">Download backup</button><label class="f">Restore a file<input type="file" id="bx2" accept=".json,application/json"></label></div>`,[{t:'Close',v:0}]);};
+$('#bBak').onclick=()=>{modal(`<h3>Backup</h3><p class="small">All your classes fit in one small file. Keep a copy, or use it to move to another computer.</p>
+  <div class="row"><button id="bx1">Download backup</button><label class="f">Restore a file<input type="file" id="bx2" accept=".json,application/json"></label></div><div class="small" data-dossier data-row="row" style="margin-top:14px"></div>`,[{t:'Close',v:0}]);DOSSIER.paint()};
 document.addEventListener('click',e=>{if(e.target.id==='bx1')offerFile('liass-backup.json',JSON.stringify(S))});
 document.addEventListener('change',e=>{if(e.target.id!=='bx2'||!e.target.files[0])return;const f=new FileReader();
   f.onload=()=>{try{const d=JSON.parse(f.result);if(!Array.isArray(d.classes))throw 0;S=d;$('#modalRoot').innerHTML='';commit();toast('Backup restored')}catch(x){toast('File not recognised')}};f.readAsText(e.target.files[0])});
